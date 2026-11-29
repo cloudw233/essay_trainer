@@ -5,6 +5,7 @@ import '../../core/database/draft_repository.dart';
 import '../../core/database/report_repository.dart';
 import '../../core/theme/app_widgets.dart';
 import '../../core/utils/date_labels.dart';
+import '../../core/utils/score_label.dart';
 import '../../models/enums.dart';
 import '../../models/essay_draft.dart';
 import '../../models/grading_report.dart';
@@ -39,11 +40,15 @@ class _HistoryPageState extends State<HistoryPage> {
     });
     try {
       final reports = await widget.reports.all();
-      final entries = <_HistoryEntry>[];
-      for (final report in reports) {
-        final draft = await widget.drafts.findById(report.draftId);
-        entries.add(_HistoryEntry(report: report, draft: draft));
-      }
+      // One read for all drafts instead of one query per report; the list
+      // would otherwise issue N+1 queries every time it is opened.
+      final draftsById = {
+        for (final draft in await widget.drafts.all()) draft.id: draft,
+      };
+      final entries = [
+        for (final report in reports)
+          _HistoryEntry(report: report, draft: draftsById[report.draftId]),
+      ];
       if (!mounted) return;
       setState(() {
         _entries = entries;
@@ -334,7 +339,7 @@ class _ReportHistoryCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      _scoreLabel(report.overallScore),
+                      formatScore(report.overallScore),
                       style: theme.textTheme.titleLarge?.copyWith(
                         color: scheme.onPrimaryContainer,
                         height: 1,
@@ -342,7 +347,7 @@ class _ReportHistoryCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '/ ${_scoreLabel(report.maxScore)}',
+                      '/ ${formatScore(report.maxScore)}',
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onPrimaryContainer.withValues(alpha: 0.7),
                       ),
@@ -392,9 +397,4 @@ class _ReportHistoryCard extends StatelessWidget {
       ),
     );
   }
-}
-
-String _scoreLabel(double value) {
-  if (value == value.roundToDouble()) return value.toInt().toString();
-  return value.toStringAsFixed(1);
 }

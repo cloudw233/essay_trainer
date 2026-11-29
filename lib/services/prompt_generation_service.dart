@@ -73,6 +73,11 @@ class PromptGenerationService {
     if (key.isEmpty) {
       throw const PromptGenerationException('请先配置 DeepSeek API Key。');
     }
+    if (request.count < 1 || request.count > 10) {
+      // The sheet always asks for 3; a runaway value would only waste calls,
+      // because the response is required to contain exactly `count` prompts.
+      throw const PromptGenerationException('生成的题目数量不合法。');
+    }
 
     final client = DeepSeekClient(
       apiKey: key,

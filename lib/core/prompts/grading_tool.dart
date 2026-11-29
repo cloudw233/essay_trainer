@@ -9,7 +9,7 @@ const String gradingToolName = 'submit_grading_report';
 Map<String, dynamic> buildGradingTool() {
   const scoreProperties = {
     'name': {'type': 'string', 'description': '维度名称'},
-    'score': {'type': 'number', 'description': '该维度得分'},
+    'score': {'type': 'number', 'description': '该维度得分占维满分的比率，0 到 1 之间的小数'},
     'maxScore': {'type': 'number', 'description': '该维度满分'},
     'comment': {'type': 'string', 'description': '得分理由'},
   };
@@ -24,7 +24,10 @@ Map<String, dynamic> buildGradingTool() {
       'parameters': {
         'type': 'object',
         'properties': {
-          'overallScore': {'type': 'number'},
+          'overallScore': {
+            'type': 'number',
+            'description': '填 0；应用会按维度比率重新计算总分',
+          },
           'maxScore': {'type': 'number'},
           'dimensionScores': {
             'type': 'array',

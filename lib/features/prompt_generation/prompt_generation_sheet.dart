@@ -83,6 +83,7 @@ class _PromptGenerationSheetState extends State<PromptGenerationSheet> {
   int _attempt = 1;
   bool _showManualInput = false;
   bool _favoriteBusy = false;
+  bool _generating = false;
 
   @override
   void initState() {
@@ -99,12 +100,14 @@ class _PromptGenerationSheetState extends State<PromptGenerationSheet> {
   }
 
   Future<void> _generate() async {
+    if (_generating) return;
     final apiKey = widget.apiKeys.apiKey;
     if (apiKey == null || apiKey.trim().isEmpty) {
       _showMessage('请先在设置页配置 DeepSeek API Key。');
       return;
     }
 
+    _generating = true;
     setState(() {
       _stage = _SheetStage.loading;
       _error = null;
@@ -140,6 +143,8 @@ class _PromptGenerationSheetState extends State<PromptGenerationSheet> {
         _error = '生成题目失败，请稍后重试或手动输入题目。';
         _stage = _SheetStage.error;
       });
+    } finally {
+      _generating = false;
     }
   }
 
@@ -575,10 +580,12 @@ class _PromptGenerationSheetState extends State<PromptGenerationSheet> {
           controller: _manualController,
           minLines: 3,
           maxLines: 8,
+          maxLength: 2000,
           decoration: const InputDecoration(
             labelText: '完整题目与写作要求',
             hintText: '材料、任务、字数下限和文体限定……',
             alignLabelWithHint: true,
+            counterText: '',
           ),
         ),
         const SizedBox(height: 12),
@@ -741,7 +748,10 @@ class _CandidateCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton(onPressed: onSelect, child: const Text('选这道')),
+                FilledButton(
+                  onPressed: favoriteBusy ? null : onSelect,
+                  child: const Text('选这道'),
+                ),
                 OutlinedButton.icon(
                   onPressed: saved || favoriteBusy ? null : onFavorite,
                   icon: Icon(

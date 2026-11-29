@@ -141,6 +141,26 @@ void main() {
     expect(await database.reports.all(), isEmpty);
   });
 
+  test('re-saving a draft keeps its reports', () async {
+    await database.drafts.save(makeDraft());
+    await database.reports.save(makeReport());
+
+    await database.drafts.save(
+      makeDraft().copyWith(
+        title: 'Renamed',
+        content: 'Edited body.',
+        updatedAt: createdAt.add(const Duration(hours: 1)),
+      ),
+    );
+
+    final reports = await database.reports.all();
+    expect(reports, hasLength(1));
+    expect(reports.single.id, 'report-1');
+    final draft = await database.drafts.findById('draft-1');
+    expect(draft!.title, 'Renamed');
+    expect(draft.content, 'Edited body.');
+  });
+
   test('settings round-trip through the key-value table', () async {
     await database.settings.set('theme_mode', 'dark');
 

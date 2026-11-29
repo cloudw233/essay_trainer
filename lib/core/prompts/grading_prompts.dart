@@ -26,13 +26,15 @@ content (whether the paragraph earns its place), and one concrete revision
 suggestion.
 
 Step 4 - Full-text scoring
-Score the essay on exactly these three dimensions:
+Score the essay on exactly these three dimensions, each reported as a ratio
+(score / maxScore) between 0 and 1:
 - Content: relevance, idea development, and task fulfilment.
 - Language: vocabulary, grammar, collocation, and accuracy.
 - Structure: organisation, paragraphing, and cohesion.
 Give a brief reason for every dimension. Then provide a complete rewritten
 version that preserves the student's intent while raising the language level.
-The dimension scores must add up to the overall score.
+The app derives the overall score itself by summing the ratios against each
+dimension's max score, so you never report overallScore arithmetic.
 
 Severity guide:
 - critical: an error that blocks meaning or would clearly lose marks.
@@ -43,7 +45,8 @@ Severity guide:
 Output contract:
 Return a single call to the tool `submit_grading_report`. Do not wrap the
 tool arguments in markdown. The arguments must be a JSON object with:
-overallScore, maxScore, dimensionScores (name, score, maxScore, comment),
+overallScore (fill 0; the app recomputes it from the ratios), maxScore,
+dimensionScores (name, score as a 0–1 ratio, maxScore, comment),
 sentenceFeedback (sentenceIndex, originalText, issueType, severity, comment,
 suggestion), paragraphFeedback (paragraphIndex, coherenceComment,
 contentComment, suggestion), and revisedEssay. Use the student's language for
@@ -64,11 +67,11 @@ const String chineseGradingPrompt = r'''
 对每一个自然段，分别评论段内衔接、内容充实度和一条具体修改建议。关注段落之间是否有一条清晰的思路线，避免只说“语言优美”这类空话。
 
 第四步：全文评分与升格
-按以下四个维度评分（总分 50 分）。不得改动维度名称或满分，所有维度得分之和必须等于总分：
-- 立意与内容（20 分）：18–20 分，立意深刻、切题且有个人发现；15–17 分，中心明确、材料具体；12–14 分，基本切题但材料或思考较浅；0–11 分，偏题、套作或中心不清。
-- 结构与层次（15 分）：13–15 分，开头、展开、收束完整且层层推进；11–12 分，结构清楚但推进略平；8–10 分，段落功能基本成立但衔接松散；0–7 分，结构残缺或明显堆砌。
-- 语言与表达（10 分）：9–10 分，用词准确、句式有变化、表达有个人声音；7–8 分，通顺清楚但偶有泛化表达；5–6 分，基本达意但有较多病句或空话；0–4 分，表达不清、语病密集。
-- 书写与规范（5 分）：5 分，格式、标点和错别字控制很好；4 分，偶有小错；3 分，错误影响阅读但整体可辨；0–2 分，规范问题明显。若看不到卷面，只依据文本中的错别字、标点和格式判断，并在理由中说明。
+按以下四个维度评分，每个维度只需给出占该维度满分的比率（score / maxScore，0 到 1 之间的小数）。不得改动维度名称或满分；总分由应用按比率折算，你不需要做总分加法：
+- 立意与内容（满分 20 分）：0.90–1.00，立意深刻、切题且有个人发现；0.75–0.89，中心明确、材料具体；0.60–0.74，基本切题但材料或思考较浅；0.00–0.59，偏题、套作或中心不清。
+- 结构与层次（满分 15 分）：0.87–1.00，开头、展开、收束完整且层层推进；0.73–0.86，结构清楚但推进略平；0.53–0.72，段落功能基本成立但衔接松散；0.00–0.52，结构残缺或明显堆砌。
+- 语言与表达（满分 10 分）：0.90–1.00，用词准确、句式有变化、表达有个人声音；0.70–0.89，通顺清楚但偶有泛化表达；0.50–0.69，基本达意但有较多病句或空话；0.00–0.49，表达不清、语病密集。
+- 书写与规范（满分 5 分）：1.00，格式、标点和错别字控制很好；0.80，偶有小错；0.60，错误影响阅读但整体可辨；0.00–0.40，规范问题明显。若看不到卷面，只依据文本中的错别字、标点和格式判断，并在理由中说明。
 最后给出一版“全文升格”：保留学生的真实经历和语气，只提升表达、结构和立意，不写成另一篇与原文无关的范文。
 
 严重程度说明：
@@ -78,5 +81,5 @@ const String chineseGradingPrompt = r'''
 - highlight：值得保留和借鉴的亮点。
 
 输出要求：
-只调用一次 `submit_grading_report` 工具，不要在工具参数外包裹 Markdown。参数必须是 JSON 对象，字段包括：overallScore、maxScore、dimensionScores（name、score、maxScore、comment）、sentenceFeedback（sentenceIndex、originalText、issueType、severity、comment、suggestion）、paragraphFeedback（paragraphIndex、coherenceComment、contentComment、suggestion）、revisedEssay。解释使用中文，升格版保持中文。不得省略必填字段。
+只调用一次 `submit_grading_report` 工具，不要在工具参数外包裹 Markdown。参数必须是 JSON 对象，字段包括：overallScore、maxScore、dimensionScores（name、score、maxScore、comment，score 填 0–1 的比率）、sentenceFeedback（sentenceIndex、originalText、issueType、severity、comment、suggestion）、paragraphFeedback（paragraphIndex、coherenceComment、contentComment、suggestion）、revisedEssay。overallScore 可以填 0，应用会按维度比率重新计算。解释使用中文，升格版保持中文。不得省略必填字段。
 ''';

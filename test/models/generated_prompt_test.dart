@@ -89,6 +89,18 @@ void main() {
     );
   });
 
+  test('rejects an absurdly large word count', () {
+    expect(
+      () => GeneratedPrompt.fromJson(
+        validJson()..['suggestedWordCount'] = 999999999,
+        id: 'prompt-1',
+        language: EssayLanguage.chinese,
+        createdAt: now,
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('rejects a non-positive word count', () {
     expect(
       () => GeneratedPrompt.fromJson(

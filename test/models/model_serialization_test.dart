@@ -250,4 +250,47 @@ void main() {
     expect(restored.suggestedWordCount, 120);
     expect(restored.rationale, '考查在具体语境中提出论点的能力。');
   });
+
+  test('a corrupted row degrades to empty feedback instead of throwing', () {
+    final report = _corruptReportRow();
+
+    expect(report.overallScore, 21);
+    expect(report.maxScore, 25);
+    expect(report.dimensionScores, isEmpty);
+    expect(report.sentenceFeedback, isEmpty);
+    expect(report.revisedEssay, 'Revised.');
+  });
+
+  test('a missing maxScore falls back to a usable full mark', () {
+    final map = <String, Object?>{
+      'id': 'report-3',
+      'draft_id': 'draft-1',
+      'overall_score': 10,
+      'dimension_scores': '[]',
+      'sentence_feedback': '[]',
+      'paragraph_feedback': '[]',
+      'revised_essay': 'R.',
+      'raw_ai_response': '{}',
+      'created_at': DateTime.utc(2026, 1, 2).millisecondsSinceEpoch,
+    };
+    final report = GradingReport.fromDbMap(map);
+    expect(report.maxScore, 100);
+    expect(report.scoreRatio, 0.1);
+  });
+}
+
+GradingReport _corruptReportRow() {
+  final map = <String, Object?>{
+    'id': 'report-corrupt',
+    'draft_id': 'draft-1',
+    'overall_score': 21,
+    'max_score': 25,
+    'dimension_scores': 'not-json{',
+    'sentence_feedback': '[{"sentenceIndex":0,',
+    'paragraph_feedback': '[]',
+    'revised_essay': 'Revised.',
+    'raw_ai_response': '{}',
+    'created_at': DateTime.utc(2026, 1, 2).millisecondsSinceEpoch,
+  };
+  return GradingReport.fromDbMap(map);
 }

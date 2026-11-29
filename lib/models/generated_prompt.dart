@@ -62,8 +62,8 @@ class GeneratedPrompt {
     }
 
     final suggestedWordCount = _asInt(json['suggestedWordCount']);
-    if (suggestedWordCount <= 0) {
-      throw const FormatException('suggestedWordCount 必须是正整数');
+    if (suggestedWordCount <= 0 || suggestedWordCount > 10000) {
+      throw const FormatException('suggestedWordCount 必须在 1..10000 之间');
     }
 
     return GeneratedPrompt(

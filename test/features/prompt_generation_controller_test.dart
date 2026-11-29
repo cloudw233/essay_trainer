@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:essay_trainer/core/utils/text_similarity.dart';
@@ -9,6 +10,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('identical empty token sets count as identical', () {
+    expect(jaccardSimilarity(const <String>{}, const <String>{}), 1);
+    expect(jaccardSimilarity(const <String>{}, const {'x'}), 0);
+  });
+
   test('Chinese and English similarity detects near-duplicate angles', () {
     final first = similarityTokens('科技与人文的边界 人工智能 医疗');
     final close = similarityTokens('人工智能 医疗 科技与人文的边界');
@@ -78,6 +84,109 @@ void main() {
       );
     },
   );
+
+  test('concurrent generate calls share a single request', () async {
+    var calls = 0;
+    final gate = Completer<void>();
+    final client = MockClient((request) async {
+      calls++;
+      await gate.future;
+      return _response(_contentForBatch(calls));
+    });
+    final controller = PromptGenerationController(
+      service: PromptGenerationService(httpClient: client),
+    );
+
+    final first = controller.generate(
+      apiKey: 'sk-test',
+      language: EssayLanguage.english,
+      genre: EssayGenre.other,
+      difficulty: PromptDifficulty.basic,
+    );
+    final second = controller.generate(
+      apiKey: 'sk-test',
+      language: EssayLanguage.english,
+      genre: EssayGenre.other,
+      difficulty: PromptDifficulty.basic,
+    );
+
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, 1);
+    gate.complete();
+    final results = await Future.wait([first, second]);
+
+    expect(calls, 1);
+    expect(results[0], same(results[1]));
+  });
+
+  test('switching language resets the avoid list', () async {
+    final bodies = <Map<String, dynamic>>[];
+    final client = MockClient((request) async {
+      bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+      return _response(_contentForBatch(bodies.length));
+    });
+    final controller = PromptGenerationController(
+      service: PromptGenerationService(httpClient: client),
+    );
+
+    await controller.generate(
+      apiKey: 'sk-test',
+      language: EssayLanguage.english,
+      genre: EssayGenre.other,
+      difficulty: PromptDifficulty.basic,
+    );
+    expect(controller.avoidTitles, isNotEmpty);
+
+    await controller.generate(
+      apiKey: 'sk-test',
+      language: EssayLanguage.chinese,
+      genre: EssayGenre.other,
+      difficulty: PromptDifficulty.basic,
+    );
+
+    final lastUser =
+        (bodies.last['messages'] as List<dynamic>).last['content'] as String;
+    expect(lastUser, contains('avoid_titles: []'));
+  });
+
+  test('a failed generation clears the similarity hint', () async {
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      if (calls >= 3) {
+        return http.Response('{"error":{"message":"boom"}}', 500);
+      }
+      return _response(_contentForBatch(calls));
+    });
+    final controller = PromptGenerationController(
+      service: PromptGenerationService(httpClient: client),
+    );
+
+    await controller.generate(
+      apiKey: 'sk-test',
+      language: EssayLanguage.english,
+      genre: EssayGenre.other,
+      difficulty: PromptDifficulty.basic,
+    );
+    await controller.generate(
+      apiKey: 'sk-test',
+      language: EssayLanguage.english,
+      genre: EssayGenre.other,
+      difficulty: PromptDifficulty.basic,
+    );
+    expect(controller.lastBatchWasSimilar, isTrue);
+
+    await expectLater(
+      controller.generate(
+        apiKey: 'sk-test',
+        language: EssayLanguage.english,
+        genre: EssayGenre.other,
+        difficulty: PromptDifficulty.basic,
+      ),
+      throwsA(isA<PromptGenerationException>()),
+    );
+    expect(controller.lastBatchWasSimilar, isFalse);
+  });
 
   test('avoids recent titles and caps the avoid list at ten batches', () async {
     var calls = 0;

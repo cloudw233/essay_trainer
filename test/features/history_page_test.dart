@@ -31,6 +31,8 @@ void main() {
     expect(find.text('A Small Decision'), findsOneWidget);
     expect(find.text('The Quiet Library'), findsOneWidget);
     expect(find.text('共 2 份'), findsOneWidget);
+    // The list must not issue one draft query per report.
+    expect(drafts.findByIdCalls, 0);
 
     await tester.drag(find.text('A Small Decision'), const Offset(-600, 0));
     await tester.pumpAndSettle();
@@ -141,9 +143,13 @@ class _ReportRepo implements ReportRepository {
 class _DraftRepo implements DraftRepository {
   _DraftRepo(this.items);
   final Map<String, EssayDraft> items;
+  int findByIdCalls = 0;
 
   @override
-  Future<EssayDraft?> findById(String id) async => items[id];
+  Future<EssayDraft?> findById(String id) async {
+    findByIdCalls++;
+    return items[id];
+  }
 
   @override
   Future<List<EssayDraft>> recent({int limit = 5}) async =>

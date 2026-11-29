@@ -45,6 +45,8 @@ class _EditorPageState extends State<EditorPage> {
   String? _promptPresetId;
   DateTime _createdAt = DateTime.now();
   DateTime? _savedAt;
+  String _persistedTitle = '';
+  String _persistedContent = '';
 
   bool _loading = true;
   bool _saving = false;
@@ -115,6 +117,8 @@ class _EditorPageState extends State<EditorPage> {
         _promptPresetId = draft.promptPresetId;
         _requiredWords = draft.requiredWords;
         _count = draft.wordCount;
+        _persistedTitle = draft.title;
+        _persistedContent = draft.content;
         _loading = false;
       });
     } catch (error) {
@@ -178,6 +182,8 @@ class _EditorPageState extends State<EditorPage> {
         _draftId = draft.id;
         _savedAt = now;
         _saving = false;
+        _persistedTitle = draft.title;
+        _persistedContent = draft.content;
       });
       if (announce) _showMessage('草稿已保存到本机。');
       return true;
@@ -245,6 +251,7 @@ class _EditorPageState extends State<EditorPage> {
                     child: OutlinedButton(
                       onPressed: () {
                         Navigator.of(sheetContext).pop();
+                        if (!mounted) return;
                         context.go('/settings');
                       },
                       child: const Text('去设置'),
@@ -271,43 +278,71 @@ class _EditorPageState extends State<EditorPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  bool get _hasUnsavedChanges =>
+      _hasAnyContent &&
+      (_titleController.text != _persistedTitle ||
+          _contentController.text != _persistedContent);
+
+  /// Leaving with unsaved writing saves it first instead of dropping it.
+  /// A failed save keeps the writer on the page so nothing is silently lost.
+  Future<void> _handleBackRequested() async {
+    if (!_hasUnsavedChanges) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final saved = await _save(announce: false);
+    if (!mounted) return;
+    if (saved) {
+      Navigator.of(context).pop();
+    } else {
+      _showMessage('保存失败，暂时无法离开。请重试，或先复制正文。');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('写作'),
-        actions: [
-          IconButton(
-            onPressed: _loading || _saving ? null : () => _save(),
-            tooltip: '保存草稿',
-            icon: const Icon(Icons.save_outlined),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: _buildBody(context, theme, scheme),
-      bottomNavigationBar: _loading || _loadError != null
-          ? null
-          : AnimatedPadding(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
-              padding: EdgeInsets.only(bottom: keyboardInset),
-              child: _EditorBottomBar(
-                language: _language,
-                count: _count,
-                canSubmit: _canSubmit,
-                saving: _saving,
-                compact: keyboardInset > 0,
-                target: _targetWords,
-                progress: (_count / _targetWords).clamp(0.0, 1.0),
-                onSave: () => _save(),
-                onSubmit: _canSubmit ? _handleSubmit : null,
-              ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleBackRequested();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('写作'),
+          actions: [
+            IconButton(
+              onPressed: _loading || _saving ? null : () => _save(),
+              tooltip: '保存草稿',
+              icon: const Icon(Icons.save_outlined),
             ),
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: _buildBody(context, theme, scheme),
+        bottomNavigationBar: _loading || _loadError != null
+            ? null
+            : AnimatedPadding(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                padding: EdgeInsets.only(bottom: keyboardInset),
+                child: _EditorBottomBar(
+                  language: _language,
+                  count: _count,
+                  canSubmit: _canSubmit,
+                  saving: _saving,
+                  compact: keyboardInset > 0,
+                  target: _targetWords,
+                  progress: (_count / _targetWords).clamp(0.0, 1.0),
+                  onSave: () => _save(),
+                  onSubmit: _canSubmit ? _handleSubmit : null,
+                ),
+              ),
+      ),
     );
   }
 

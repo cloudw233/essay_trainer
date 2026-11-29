@@ -80,7 +80,8 @@ class GradingService {
         final userPrompt = attempt == 2
             ? '$baseUserPrompt\n\n上一次输出未通过结构校验。请重新调用 '
                   '$gradingToolName，且 JSON 参数必须完全符合工具 schema，'
-                  '不要省略任何必填字段，不要输出解释或 Markdown。'
+                  '每个维度的 score 必须是 0–1 之间的小数比率（如 0.85），'
+                  '不要输出原始分数，不要省略任何必填字段，不要输出解释或 Markdown。'
             : baseUserPrompt;
 
         final response = await _post(
@@ -108,19 +109,29 @@ class GradingService {
         }
 
         lastRaw = response.body;
-        final rawArguments = _extractToolArguments(_responseText(response));
-        lastRaw = rawArguments;
         try {
+          final rawArguments = _extractToolArguments(_responseText(response));
+          lastRaw = rawArguments;
           final arguments = _decodeObject(rawArguments);
-          _validatePayload(arguments, maxScore);
+          _validatePayload(arguments);
+          final normalized = _normalizeScores(arguments, maxScore);
           return GradingReport.fromAiJson(
-            {...arguments, 'maxScore': maxScore},
+            normalized,
             id: reportId,
             draftId: draft.id,
             rawAiResponse: rawArguments,
             createdAt: createdAt ?? DateTime.now(),
           );
         } on FormatException {
+          if (attempt == 2) {
+            throw GradingServiceException(
+              '批改结果的结构校验没有通过，已停止重试。你可以查看原始响应或重新批改。',
+              rawResponse: lastRaw,
+            );
+          }
+        } on TypeError {
+          // A wrong field type is a structure failure too, so the one
+          // correction attempt applies exactly like a FormatException.
           if (attempt == 2) {
             throw GradingServiceException(
               '批改结果的结构校验没有通过，已停止重试。你可以查看原始响应或重新批改。',
@@ -277,12 +288,7 @@ class GradingService {
     return value;
   }
 
-  void _validatePayload(Map<String, dynamic> json, double maxScore) {
-    final overall = _num(json['overallScore'], 'overallScore');
-    if (overall < 0 || overall > maxScore + 0.01) {
-      throw const FormatException('overallScore is outside the score range');
-    }
-
+  void _validatePayload(Map<String, dynamic> json) {
     final dimensions = json['dimensionScores'];
     if (dimensions is! List<dynamic> || dimensions.isEmpty) {
       throw const FormatException('dimensionScores must be non-empty');
@@ -292,10 +298,12 @@ class GradingService {
         throw const FormatException('dimension must be an object');
       }
       _requiredString(item['name'], 'dimension.name');
-      _num(item['score'], 'dimension.score');
-      final dimensionMax = _num(item['maxScore'], 'dimension.maxScore');
-      if (dimensionMax <= 0) {
-        throw const FormatException('dimension.maxScore must be positive');
+      final dimensionScore = _num(item['score'], 'dimension.score');
+      _num(item['maxScore'], 'dimension.maxScore');
+      if (dimensionScore < 0 || dimensionScore > 1.0001) {
+        throw const FormatException(
+          'dimension.score must be a ratio between 0 and 1',
+        );
       }
       _requiredString(item['comment'], 'dimension.comment');
     }
@@ -346,6 +354,44 @@ class GradingService {
     }
 
     _requiredString(json['revisedEssay'], 'revisedEssay');
+  }
+
+  /// Converts each dimension's model-reported ratio into a score against its
+  /// pinned maxScore and derives the overall score by summing the dimensions.
+  ///
+  /// The model only judges "how good within this dimension" as a 0–1 ratio;
+  /// the app owns all arithmetic, so the total can never disagree with its
+  /// parts. Models that still answered in raw points (e.g. 18 against a
+  /// maxScore of 20) are tolerated by dividing by that dimension's maxScore.
+  Map<String, dynamic> _normalizeScores(
+    Map<String, dynamic> json,
+    double maxScore,
+  ) {
+    final dimensions = (json['dimensionScores'] as List<dynamic>)
+        .map((item) => item as Map<String, dynamic>)
+        .map((item) {
+          final ratio = _num(item['score'], 'dimension.score').clamp(0.0, 1.0);
+          final dimensionMax = _num(item['maxScore'], 'dimension.maxScore');
+          final points = (ratio * dimensionMax * 100).round() / 100;
+          return <String, dynamic>{
+            ...item,
+            'score': points,
+            'maxScore': dimensionMax,
+          };
+        })
+        .toList();
+
+    final overall = dimensions.fold<double>(
+      0,
+      (sum, dimension) => sum + (dimension['score'] as double),
+    );
+
+    return {
+      ...json,
+      'dimensionScores': dimensions,
+      'overallScore': overall,
+      'maxScore': maxScore,
+    };
   }
 
   double _num(Object? value, String field) {

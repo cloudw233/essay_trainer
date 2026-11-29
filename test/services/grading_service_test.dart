@@ -21,10 +21,10 @@ void main() {
   );
 
   Map<String, dynamic> validPayload() => {
-    'overallScore': 20,
+    'overallScore': 0,
     'maxScore': 99,
     'dimensionScores': [
-      {'name': '内容', 'score': 8, 'maxScore': 10, 'comment': '切题，细节具体。'},
+      {'name': '内容', 'score': 0.8, 'maxScore': 10, 'comment': '切题，细节具体。'},
     ],
     'sentenceFeedback': [
       {
@@ -104,8 +104,12 @@ void main() {
       );
 
       expect(report.id, 'report-1');
-      expect(report.overallScore, 20);
+      // The overall score is derived from the dimension ratios, not trusted
+      // from the model (which reported 0 for it here).
+      expect(report.overallScore, 8);
       expect(report.maxScore, 25);
+      expect(report.dimensionScores.single.score, 8);
+      expect(report.dimensionScores.single.maxScore, 10);
       expect(report.sentenceFeedback, hasLength(3));
       expect(
         report.sentenceFeedback.first.severity,
@@ -204,6 +208,162 @@ void main() {
       expect(report.sentenceFeedback, hasLength(3));
     },
   );
+
+  test('retries once when the response carries no tool call', () async {
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      if (calls == 1) {
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'role': 'assistant',
+                  'content': 'Sorry, I cannot grade this essay.',
+                },
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return _toolResponse(validPayload());
+    });
+    final service = GradingService(httpClient: client);
+
+    final report = await service.grade(
+      apiKey: 'sk-test',
+      draft: draft,
+      reportId: 'report-6',
+    );
+
+    expect(calls, 2);
+    expect(report.overallScore, 8);
+  });
+
+  test('surfaces the raw body when no tool call arrives twice', () async {
+    final client = MockClient(
+      (request) async => http.Response(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {'role': 'assistant', 'content': 'plain refusal'},
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    final service = GradingService(httpClient: client);
+
+    await expectLater(
+      service.grade(apiKey: 'sk-test', draft: draft, reportId: 'report-7'),
+      throwsA(
+        isA<GradingServiceException>().having(
+          (error) => error.rawResponse,
+          'rawResponse',
+          contains('plain refusal'),
+        ),
+      ),
+    );
+  });
+
+  test('rejects a ratio above 1 and retries', () async {
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      if (calls == 1) {
+        final invalid = validPayload();
+        invalid['dimensionScores'] = [
+          {'name': '内容', 'score': 1.5, 'maxScore': 10, 'comment': '超满分。'},
+        ];
+        return _toolResponse(invalid);
+      }
+      return _toolResponse(validPayload());
+    });
+    final service = GradingService(httpClient: client);
+
+    final report = await service.grade(
+      apiKey: 'sk-test',
+      draft: draft,
+      reportId: 'report-8',
+    );
+
+    expect(calls, 2);
+    expect(report.overallScore, 8);
+  });
+
+  test('a raw point score triggers one ratio-correction retry', () async {
+    var calls = 0;
+    final bodies = <Map<String, dynamic>>[];
+    final client = MockClient((request) async {
+      calls++;
+      bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (calls == 1) {
+        return _toolResponse({
+          ...validPayload(),
+          'dimensionScores': [
+            {'name': '内容', 'score': 8, 'maxScore': 10, 'comment': '切题。'},
+          ],
+        });
+      }
+      return _toolResponse(validPayload());
+    });
+    final service = GradingService(httpClient: client);
+
+    final report = await service.grade(
+      apiKey: 'sk-test',
+      draft: draft,
+      reportId: 'report-9',
+    );
+
+    expect(calls, 2);
+    final retryMessage =
+        (bodies[1]['messages'] as List<dynamic>).last['content'] as String;
+    expect(retryMessage, contains('0–1 之间的小数比率'));
+    expect(report.dimensionScores.single.score, 8);
+    expect(report.overallScore, 8);
+  });
+
+  test('overall score is the sum of the derived dimension points', () async {
+    final chineseDraft = EssayDraft(
+      id: 'draft-zh',
+      title: '那一刻，我长大了',
+      language: EssayLanguage.chinese,
+      genre: EssayGenre.narrative,
+      content: '巷口的灯亮着。',
+      wordCount: 7,
+      createdAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    final client = MockClient(
+      (request) async => _toolResponse({
+        ...validPayload(),
+        'dimensionScores': [
+          {'name': '立意与内容', 'score': 0.9, 'maxScore': 20, 'comment': '立意深刻。'},
+          {'name': '结构与层次', 'score': 0.8, 'maxScore': 15, 'comment': '层次清楚。'},
+          {'name': '语言与表达', 'score': 0.7, 'maxScore': 10, 'comment': '表达通顺。'},
+          {'name': '书写与规范', 'score': 1.0, 'maxScore': 5, 'comment': '规范。'},
+        ],
+      }),
+    );
+    final service = GradingService(httpClient: client);
+
+    final report = await service.grade(
+      apiKey: 'sk-test',
+      draft: chineseDraft,
+      reportId: 'report-10',
+    );
+
+    // 18 + 12 + 7 + 5 = 42, regardless of what the model claimed overall.
+    expect(report.dimensionScores.map((d) => d.score), [18, 12, 7, 5]);
+    expect(report.overallScore, 42);
+    expect(report.maxScore, 50);
+    expect(report.scoreRatio, closeTo(42 / 50, 0.0001));
+  });
 
   test('maps HTTP 401 to an actionable error', () async {
     final client = MockClient(

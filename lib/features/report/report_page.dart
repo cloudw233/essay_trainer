@@ -7,6 +7,7 @@ import '../../core/theme/app_semantic_colors.dart';
 import '../../core/theme/app_widgets.dart';
 import '../../core/utils/date_labels.dart';
 import '../../core/utils/report_summary.dart';
+import '../../core/utils/score_label.dart';
 import '../../models/dimension_score.dart';
 import '../../models/enums.dart';
 import '../../models/essay_draft.dart';
@@ -340,7 +341,7 @@ class _ScoreCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                _scoreLabel(report.overallScore),
+                formatScore(report.overallScore),
                 style: theme.textTheme.displayMedium?.copyWith(
                   color: band.onContainer,
                   fontWeight: FontWeight.w700,
@@ -351,7 +352,7 @@ class _ScoreCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
-                  '/ ${_scoreLabel(report.maxScore)}',
+                  '/ ${formatScore(report.maxScore)}',
                   style: theme.textTheme.titleMedium?.copyWith(
                     color: band.onContainer.withValues(alpha: 0.75),
                   ),
@@ -452,7 +453,7 @@ class _DimensionCard extends StatelessWidget {
                 child: Text(score.name, style: theme.textTheme.titleSmall),
               ),
               Text(
-                '${_scoreLabel(score.score)} / ${_scoreLabel(score.maxScore)}',
+                '${formatScore(score.score)} / ${formatScore(score.maxScore)}',
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: scheme.primary,
                 ),
@@ -691,9 +692,4 @@ _SeverityPalette _severityPalette(
       onContainer: semantics.onHighlightContainer,
     ),
   };
-}
-
-String _scoreLabel(double value) {
-  if (value == value.roundToDouble()) return value.toInt().toString();
-  return value.toStringAsFixed(1);
 }

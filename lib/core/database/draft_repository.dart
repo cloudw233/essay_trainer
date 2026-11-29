@@ -8,12 +8,22 @@ class DraftRepository {
 
   final Database _db;
 
+  /// Inserts a new draft or updates an existing one in place.
+  ///
+  /// Deliberately not `INSERT OR REPLACE`: replace deletes the conflicting row
+  /// first, and `reports.draft_id` declares `ON DELETE CASCADE`, so re-saving
+  /// an already-graded draft would silently delete every report attached to it.
   Future<void> save(EssayDraft draft) async {
-    await _db.insert(
+    final values = draft.toDbMap();
+    final updated = await _db.update(
       'drafts',
-      draft.toDbMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      values,
+      where: 'id = ?',
+      whereArgs: [draft.id],
     );
+    if (updated == 0) {
+      await _db.insert('drafts', values);
+    }
   }
 
   Future<EssayDraft?> findById(String id) async {

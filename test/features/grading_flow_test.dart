@@ -128,6 +128,145 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('a missing draft shows a friendly message, not a raw error', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final keys = ApiKeyController(_KeyStore('sk-test'));
+    await keys.load();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.themeFor(AppTheme.fallbackScheme(Brightness.light)),
+        home: GradingPage(
+          draftId: 'missing',
+          drafts: _DraftRepo(_draft()),
+          reports: _ReportRepo(),
+          apiKeys: keys,
+          gradingService: GradingService(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('找不到这篇草稿，它可能已被删除。'), findsOneWidget);
+    expect(find.textContaining('Bad state'), findsNothing);
+  });
+
+  testWidgets('double-tapping retry sends a single grading request', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      if (calls == 1) {
+        return http.Response('{"error":{"message":"boom"}}', 400);
+      }
+      return _reportResponse();
+    });
+    final keys = ApiKeyController(_KeyStore('sk-test'));
+    await keys.load();
+    final draft = _draft();
+    final reports = _ReportRepo();
+    final router = GoRouter(
+      initialLocation: '/grading?draftId=${draft.id}',
+      routes: [
+        GoRoute(
+          path: '/grading',
+          builder: (context, state) => GradingPage(
+            draftId: state.uri.queryParameters['draftId'] ?? '',
+            drafts: _DraftRepo(draft),
+            reports: reports,
+            apiKeys: keys,
+            gradingService: GradingService(httpClient: client),
+          ),
+        ),
+        GoRoute(
+          path: '/report',
+          builder: (context, state) => ReportPage(
+            reportId: state.uri.queryParameters['reportId'] ?? '',
+            reports: reports,
+            drafts: _DraftRepo(draft),
+          ),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp.router(
+        theme: AppTheme.themeFor(AppTheme.fallbackScheme(Brightness.light)),
+        routerConfig: router,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(calls, 1);
+    final retry = find.text('重新批改');
+    expect(retry, findsOneWidget);
+    await tester.tap(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    expect(calls, 2);
+  });
+
+  testWidgets('retry without a key asks for the key instead of crashing', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      return http.Response('{"error":{"message":"boom"}}', 400);
+    });
+    final keys = ApiKeyController(_KeyStore('sk-test'));
+    await keys.load();
+    final draft = _draft();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.themeFor(AppTheme.fallbackScheme(Brightness.light)),
+        home: GradingPage(
+          draftId: draft.id,
+          drafts: _DraftRepo(draft),
+          reports: _ReportRepo(),
+          apiKeys: keys,
+          gradingService: GradingService(httpClient: client),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(calls, 1);
+    await keys.clear();
+    await tester.tap(find.text('重新批改'));
+    await tester.pumpAndSettle();
+
+    expect(calls, 1);
+    expect(find.text('去设置 API Key'), findsOneWidget);
+  });
+}
+
+EssayDraft _draft() {
+  return EssayDraft(
+    id: 'draft-1',
+    title: 'A Turning Point',
+    language: EssayLanguage.english,
+    genre: EssayGenre.narrative,
+    content: 'The morning was cold and the street was empty.',
+    wordCount: 9,
+    createdAt: DateTime.utc(2026, 1, 1),
+    updatedAt: DateTime.utc(2026, 1, 1),
+    promptText: 'Write a narrative about a small decision. At least 120 words.',
+  );
 }
 
 http.Response _reportResponse() {
@@ -135,7 +274,7 @@ http.Response _reportResponse() {
     'overallScore': 20,
     'maxScore': 25,
     'dimensionScores': [
-      {'name': '内容', 'score': 8, 'maxScore': 10, 'comment': '切题。'},
+      {'name': '内容', 'score': 0.8, 'maxScore': 10, 'comment': '切题。'},
     ],
     'sentenceFeedback': [
       {

@@ -103,6 +103,25 @@ void main() {
       expect(presets.single.difficulty, PromptDifficulty.standard);
       expect(presets.single.createdAt.millisecondsSinceEpoch, 0);
 
+      // A v1 database predates the reports table; the upgrade must create it
+      // so grading results can be saved and listed afterwards.
+      final report = GradingReport(
+        id: 'migrated-report',
+        draftId: 'old-draft',
+        overallScore: 20,
+        maxScore: 25,
+        dimensionScores: const [
+          DimensionScore(name: '语言', score: 8, maxScore: 10, comment: '准确。'),
+        ],
+        sentenceFeedback: const [],
+        paragraphFeedback: const [],
+        revisedEssay: 'Revised.',
+        rawAiResponse: '{}',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      await db.reports.save(report);
+      expect(await db.reports.all(), hasLength(1));
+
       await db.close();
     },
   );

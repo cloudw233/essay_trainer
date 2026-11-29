@@ -32,6 +32,7 @@ Set<String> similarityTokens(String text) {
 }
 
 double jaccardSimilarity(Set<String> first, Set<String> second) {
+  if (first.isEmpty && second.isEmpty) return 1;
   if (first.isEmpty || second.isEmpty) return 0;
   final intersection = first.intersection(second).length;
   final union = first.union(second).length;

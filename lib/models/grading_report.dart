@@ -92,7 +92,7 @@ class GradingReport {
       id: (map['id'] as String?) ?? '',
       draftId: (map['draft_id'] as String?) ?? '',
       overallScore: _asDouble(map['overall_score']),
-      maxScore: _asDouble(map['max_score']),
+      maxScore: _asDouble(map['max_score'], fallback: 100),
       dimensionScores: _asList(
         _decodeJsonList(map['dimension_scores']),
       ).map((item) => DimensionScore.fromJson(item)).toList(growable: false),
@@ -133,8 +133,14 @@ List<Map<String, dynamic>> _asList(Object? value) {
 List<dynamic> _decodeJsonList(Object? value) {
   if (value is List<dynamic>) return value;
   if (value is String && value.isNotEmpty) {
-    final decoded = jsonDecode(value);
-    if (decoded is List<dynamic>) return decoded;
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is List<dynamic>) return decoded;
+    } on FormatException {
+      // A truncated or hand-edited row must not take the whole history list
+      // down with it; treat the broken column as empty feedback.
+      return const [];
+    }
   }
   return const [];
 }

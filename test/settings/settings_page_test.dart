@@ -117,6 +117,31 @@ void main() {
     expect(second.genre, EssayGenre.argumentative);
   });
 
+  test('a failed preference read keeps the built-in defaults', () async {
+    final theme = ThemeController(settings: _ThrowingSettingsRepository());
+    await theme.load();
+    expect(theme.mode, ThemeMode.system);
+
+    final defaults = WritingDefaultsController(
+      settings: _ThrowingSettingsRepository(),
+    );
+    await defaults.load();
+    expect(defaults.language, EssayLanguage.chinese);
+    expect(defaults.genre, EssayGenre.narrative);
+  });
+
+  test('an older failed write does not roll back a newer selection', () async {
+    final settings = _FailingDarkSettingsRepository();
+    final controller = ThemeController(settings: settings);
+
+    final failing = controller.setMode(ThemeMode.dark);
+    final succeeding = controller.setMode(ThemeMode.light);
+
+    await expectLater(failing, throwsA(isA<StateError>()));
+    await succeeding;
+    expect(controller.mode, ThemeMode.light);
+  });
+
   group('ApiKeyController', () {
     test(
       'loads, saves, and removes a key without exposing it in settings state',
@@ -172,4 +197,31 @@ class _MemoryKeyStore implements SecureKeyStore {
   Future<void> delete() async {
     value = null;
   }
+}
+
+class _ThrowingSettingsRepository implements SettingsRepository {
+  @override
+  Future<String?> get(String key) async =>
+      throw StateError('settings read failed');
+
+  @override
+  Future<void> set(String key, String value) async =>
+      throw StateError('settings write failed');
+
+  @override
+  Future<void> remove(String key) async {}
+}
+
+/// Rejects the first write (which is the dark-mode request in the test).
+class _FailingDarkSettingsRepository implements SettingsRepository {
+  @override
+  Future<String?> get(String key) async => null;
+
+  @override
+  Future<void> set(String key, String value) async {
+    if (value == 'dark') throw StateError('write failed');
+  }
+
+  @override
+  Future<void> remove(String key) async {}
 }

@@ -21,12 +21,16 @@ class PromptGenerationController extends ChangeNotifier {
   final List<List<String>> _recentBatchItems = [];
   Set<String>? _previousBatchSignature;
   bool _lastBatchWasSimilar = false;
+  ({EssayLanguage language, EssayGenre genre})? _scope;
+  Future<PromptGenerationBatch>? _inFlight;
 
   List<String> get avoidTitles =>
       _recentBatchItems.expand((items) => items).toList(growable: false);
 
   bool get lastBatchWasSimilar => _lastBatchWasSimilar;
 
+  /// Deduplicates concurrent requests; a second tap joins the running call
+  /// instead of paying for another batch and corrupting the avoid-list.
   Future<PromptGenerationBatch> generate({
     required String apiKey,
     required EssayLanguage language,
@@ -35,24 +39,70 @@ class PromptGenerationController extends ChangeNotifier {
     String extraHint = '',
     void Function(int attempt)? onAttempt,
   }) async {
+    final running = _inFlight;
+    if (running != null) return running;
+
+    final future = _generate(
+      apiKey: apiKey,
+      language: language,
+      genre: genre,
+      difficulty: difficulty,
+      extraHint: extraHint,
+      onAttempt: onAttempt,
+    );
+    _inFlight = future;
+    try {
+      return await future;
+    } finally {
+      _inFlight = null;
+    }
+  }
+
+  Future<PromptGenerationBatch> _generate({
+    required String apiKey,
+    required EssayLanguage language,
+    required EssayGenre genre,
+    required PromptDifficulty difficulty,
+    required String extraHint,
+    void Function(int attempt)? onAttempt,
+  }) async {
+    _ensureScope(language, genre);
+
     final hints = <String>[];
     if (extraHint.trim().isNotEmpty) hints.add(extraHint.trim());
     if (_lastBatchWasSimilar) hints.add(_autoAvoidHint);
 
-    final batch = await _service.generate(
-      apiKey: apiKey,
-      request: PromptGenerationRequest(
-        language: language,
-        genre: genre,
-        difficulty: difficulty,
-        avoidTitles: avoidTitles,
-        extraHint: hints.join('；'),
-      ),
-      onAttempt: onAttempt,
-    );
+    try {
+      final batch = await _service.generate(
+        apiKey: apiKey,
+        request: PromptGenerationRequest(
+          language: language,
+          genre: genre,
+          difficulty: difficulty,
+          avoidTitles: avoidTitles,
+          extraHint: hints.join('；'),
+        ),
+        onAttempt: onAttempt,
+      );
+      _record(batch);
+      return batch;
+    } catch (_) {
+      // A failed request learned nothing; do not feed its stale "similar"
+      // hint into the next, possibly unrelated, generation.
+      _lastBatchWasSimilar = false;
+      rethrow;
+    }
+  }
 
-    _record(batch);
-    return batch;
+  /// Avoid-titles and the similarity flag only make sense within one
+  /// language/genre session; mixing them would dilute an unrelated prompt.
+  void _ensureScope(EssayLanguage language, EssayGenre genre) {
+    final next = (language: language, genre: genre);
+    if (_scope == next) return;
+    _scope = next;
+    _recentBatchItems.clear();
+    _previousBatchSignature = null;
+    _lastBatchWasSimilar = false;
   }
 
   void _record(PromptGenerationBatch batch) {

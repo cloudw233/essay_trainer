@@ -110,6 +110,32 @@ void main() {
       expect(calls, 2);
     });
 
+    test(
+      'rejects an out-of-range candidate count before any HTTP call',
+      () async {
+        var calls = 0;
+        final client = MockClient((request) async {
+          calls++;
+          return _success(_validContent());
+        });
+        final service = PromptGenerationService(httpClient: client);
+
+        await expectLater(
+          service.generate(
+            apiKey: 'sk-test',
+            request: const PromptGenerationRequest(
+              language: EssayLanguage.english,
+              genre: EssayGenre.other,
+              difficulty: PromptDifficulty.basic,
+              count: 0,
+            ),
+          ),
+          throwsA(isA<PromptGenerationException>()),
+        );
+        expect(calls, 0);
+      },
+    );
+
     test('maps an auth failure to an actionable message', () async {
       final client = MockClient(
         (request) async =>

@@ -36,15 +36,19 @@ class GradingPage extends StatefulWidget {
 class _GradingPageState extends State<GradingPage> {
   static const _stepLabels = ['题干拆解', '逐句精修', '逐段诊断', '全文评分与升格'];
 
+  /// Removes anything that looks like a bearer key from raw gateway bodies.
+  static final RegExp _secretPattern = RegExp(r'sk-[A-Za-z0-9_\-]{8,}');
+
   EssayDraft? _draft;
   bool _loading = true;
   bool _grading = false;
   bool _needsKey = false;
-  Object? _error;
+  String? _error;
   String? _rawResponse;
   int _attempt = 1;
   int _elapsedSeconds = 0;
   int _stage = 0;
+  int _runToken = 0;
   Timer? _timer;
 
   @override
@@ -59,6 +63,9 @@ class _GradingPageState extends State<GradingPage> {
     super.dispose();
   }
 
+  static String _redact(String value) =>
+      value.replaceAll(_secretPattern, '[REDACTED]');
+
   Future<void> _loadDraft() async {
     try {
       final draft = await widget.drafts.findById(widget.draftId);
@@ -66,7 +73,7 @@ class _GradingPageState extends State<GradingPage> {
       if (draft == null) {
         setState(() {
           _loading = false;
-          _error = StateError('draft not found');
+          _error = '找不到这篇草稿，它可能已被删除。';
         });
         return;
       }
@@ -84,12 +91,28 @@ class _GradingPageState extends State<GradingPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = error;
+        _error = '草稿读取失败，请稍后重试。';
       });
     }
   }
 
   Future<void> _runGrading(EssayDraft draft) async {
+    if (_grading) return;
+
+    final apiKey = widget.apiKeys.apiKey;
+    if (apiKey == null || apiKey.trim().isEmpty) {
+      _timer?.cancel();
+      if (!mounted) return;
+      setState(() {
+        _grading = false;
+        _needsKey = true;
+        _error = '请先在设置页配置 DeepSeek API Key。';
+        _rawResponse = null;
+      });
+      return;
+    }
+
+    final token = ++_runToken;
     _timer?.cancel();
     setState(() {
       _grading = true;
@@ -114,45 +137,47 @@ class _GradingPageState extends State<GradingPage> {
 
     try {
       final report = await widget.gradingService.grade(
-        apiKey: widget.apiKeys.apiKey!,
+        apiKey: apiKey,
         draft: draft,
         reportId: newLocalId('report'),
         onAttempt: (attempt) {
-          if (!mounted) return;
+          if (!mounted || token != _runToken) return;
           setState(() => _attempt = attempt);
         },
       );
       _timer?.cancel();
-      if (!mounted) return;
+      if (!mounted || token != _runToken) return;
 
       try {
         await widget.reports.save(report);
       } catch (_) {
-        if (!mounted) return;
+        if (!mounted || token != _runToken) return;
         setState(() {
           _grading = false;
           _error = '报告已生成，但写入本地数据库失败。请重试。';
-          _rawResponse = report.rawAiResponse;
+          _rawResponse = _redact(report.rawAiResponse);
         });
         return;
       }
 
-      if (!mounted) return;
+      if (!mounted || token != _runToken) return;
       setState(() => _grading = false);
       context.pushReplacement(
         '/report?reportId=${Uri.encodeQueryComponent(report.id)}',
       );
     } on GradingServiceException catch (error) {
       _timer?.cancel();
-      if (!mounted) return;
+      if (!mounted || token != _runToken) return;
       setState(() {
         _grading = false;
-        _error = error.message;
-        _rawResponse = error.rawResponse;
+        _error = _redact(error.message);
+        _rawResponse = error.rawResponse == null
+            ? null
+            : _redact(error.rawResponse!);
       });
     } catch (error) {
       _timer?.cancel();
-      if (!mounted) return;
+      if (!mounted || token != _runToken) return;
       setState(() {
         _grading = false;
         _error = '批改失败，请稍后重试。';
@@ -201,7 +226,7 @@ class _GradingPageState extends State<GradingPage> {
                           label: const Text('去设置 API Key'),
                         )
                       : FilledButton.icon(
-                          onPressed: _draft == null
+                          onPressed: _draft == null || _grading
                               ? null
                               : () => _runGrading(_draft!),
                           icon: const Icon(Icons.refresh),
@@ -262,7 +287,7 @@ class _GradingPageState extends State<GradingPage> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        error.toString(),
+                        error,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onErrorContainer,
                         ),

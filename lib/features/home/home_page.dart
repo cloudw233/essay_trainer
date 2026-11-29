@@ -39,6 +39,7 @@ class _HomePageState extends State<HomePage> {
   List<EssayDraft> _recent = const [];
   bool _loading = true;
   Object? _loadError;
+  int _loadToken = 0;
 
   EssayLanguage get _language => widget.writingDefaults.language;
   EssayGenre get _genre => widget.writingDefaults.genre;
@@ -85,6 +86,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadDrafts() async {
+    final token = ++_loadToken;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -93,13 +95,15 @@ class _HomePageState extends State<HomePage> {
     }
     try {
       final drafts = await widget.drafts.recent(limit: 5);
-      if (!mounted) return;
+      // Drop a stale result: a refresh or a return from the editor may have
+      // started a newer load that already rendered.
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _recent = drafts;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _loadError = error;
         _loading = false;
@@ -140,14 +144,16 @@ class _HomePageState extends State<HomePage> {
 
     try {
       await widget.drafts.save(draft);
-      if (!mounted) return;
-      await context.push(
-        '/editor?draftId=${Uri.encodeQueryComponent(draft.id)}',
-      );
-      if (mounted) await _loadDrafts();
     } catch (_) {
       _showMessage('题目已选定，但草稿创建失败，请重试。');
+      return;
     }
+    if (!mounted) return;
+    // Navigation has its own error scope: a routing failure must not be
+    // reported as a failed save, which would tempt the user to create a
+    // duplicate draft.
+    await context.push('/editor?draftId=${Uri.encodeQueryComponent(draft.id)}');
+    if (mounted) await _loadDrafts();
   }
 
   @override
@@ -215,7 +221,7 @@ class _HomePageState extends State<HomePage> {
                             Text(
                               _recent.isEmpty
                                   ? '从第一篇开始'
-                                  : '共 ${_recent.length} 篇',
+                                  : '最近 ${_recent.length} 篇',
                               style: theme.textTheme.labelMedium?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),

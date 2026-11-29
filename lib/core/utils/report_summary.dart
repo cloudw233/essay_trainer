@@ -1,6 +1,7 @@
 import '../../models/enums.dart';
 import '../../models/essay_draft.dart';
 import '../../models/grading_report.dart';
+import 'score_label.dart';
 
 /// A portable, human-readable report used by copy and system share.
 ///
@@ -12,8 +13,8 @@ String buildReportSummary({required GradingReport report, EssayDraft? draft}) {
     ..writeln(title == null || title.isEmpty ? '批改报告' : title)
     ..writeln()
     ..writeln(
-      '总分：${_scoreLabel(report.overallScore)} / '
-      '${_scoreLabel(report.maxScore)}',
+      '总分：${formatScore(report.overallScore)} / '
+      '${formatScore(report.maxScore)}',
     );
 
   if (draft != null) {
@@ -32,8 +33,8 @@ String buildReportSummary({required GradingReport report, EssayDraft? draft}) {
     for (final dimension in report.dimensionScores) {
       buffer
         ..writeln(
-          '- ${dimension.name}：${_scoreLabel(dimension.score)} / '
-          '${_scoreLabel(dimension.maxScore)}',
+          '- ${dimension.name}：${formatScore(dimension.score)} / '
+          '${formatScore(dimension.maxScore)}',
         )
         ..writeln('  ${dimension.comment}');
     }
@@ -78,9 +79,4 @@ String buildReportSummary({required GradingReport report, EssayDraft? draft}) {
     ..writeln(report.revisedEssay);
 
   return buffer.toString().trimRight();
-}
-
-String _scoreLabel(double value) {
-  if (value == value.roundToDouble()) return value.toInt().toString();
-  return value.toStringAsFixed(1);
 }

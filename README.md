@@ -2,14 +2,14 @@
 
 文衡是 Android 写作训练应用，Flutter 3.35 / Dart 3.9 实现。用户写中英文作文，提交后由 DeepSeek 返回总分、维度分、逐句诊断、逐段诊断和一版升格文。草稿、报告、题目预设都存在本机 SQLite。
 
-没有后端，也没有账号。API Key 由用户自己填，应用直接请求 `api.deepseek.com`。这样不用部署服务端，也不用把 Key 交给代理；代价是没有账号、云同步和云端备份。只有测试连接、出题和批改会访问 DeepSeek。当前版本 `0.4.1+5`。
+没有后端，也没有账号。API Key 由用户自己填，应用直接请求 `api.deepseek.com`。这样不用部署服务端，也不用把 Key 交给代理；代价是没有账号、云同步和云端备份。只有测试连接、出题和批改会访问 DeepSeek。当前版本 `0.4.2+6`。
 
 ## 功能
 
 - 语文、英语两种作文；体裁有记叙文、议论文、说明文、应用文、其他。
 - 写作页实时统计字数。语文按汉字计数，英语按单词计数。字数目标是软目标：题目带建议字数时按题目的数字显示，否则回退到语文 300 字、英语 60 词；没写够也能提交，由批改指出。默认满分分别是 50 和 25。
 - AI 出题一次返回 3 道候选，可换一批或收藏为预设。最近 10 批的标题会进入去重列表；连续两批标题或命题意图相似时，下一次请求追加换角度提示。
-- 批改报告展示总分、维度分与理由、逐句反馈、逐段反馈、原文和升格版。逐句反馈分语法、用词、衔接、拼写、亮点五类，严重度分 critical、minor、suggestion、highlight。
+- 批改报告展示总分、维度分与理由、逐句反馈、逐段反馈、原文和升格版。逐句反馈分语法、用词、衔接、拼写、亮点五类，严重度分 critical、minor、suggestion、highlight。评分是比率制：模型只为每个维度给出 0–1 的比率，维度满分与总分都由应用折算，模型不做加法。
 - 报告可复制文本摘要，或调 Android 系统分享面板。分享走 `MethodChannel('essay_trainer/share')` 和 `ACTION_SEND`，没有引入 `share_plus`；原生通道不可用时回退到剪贴板。
 - 历史页按时间倒序展示报告，左滑删除报告。
 - 主题跟随系统，可覆盖为浅色或深色。有动态取色时用系统壁纸色，否则用种子色 `#3F5D50`。
@@ -24,7 +24,7 @@
 
 ```bash
 sha256sum -c SHA256SUMS
-apksigner verify --print-certs essay_trainer-0.4.1-arm64-v8a.apk
+apksigner verify --print-certs essay_trainer-0.4.2-arm64-v8a.apk
 ```
 
 签名证书 SHA-256 应为
@@ -84,7 +84,7 @@ Key 写入 `flutter_secure_storage`，Android storage namespace 是 `essay_train
 | --- | --- |
 | API Key | Android 安全存储，key `deepseek_api_key` |
 | 主题、默认语言/体裁 | SQLite `app_settings` |
-| 草稿、报告、预设 | SQLite `essay_trainer.db`，表 `drafts` / `reports` / `presets`，schema v2 |
+| 草稿、报告、预设 | SQLite `essay_trainer.db`，表 `drafts` / `reports` / `presets`，schema v3 |
 | 批改端点 | `GradingService.baseUrl`，默认 `https://api.deepseek.com`；`main.dart` 用默认值，换代理要改代码 |
 
 出题走 `flutter_deepseek` 的客户端，没有单独的端点配置项。
@@ -105,7 +105,8 @@ Key 写入 `flutter_secure_storage`，Android storage namespace 是 `essay_train
 - `model: deepseek-chat`，`temperature: 0.3`，`max_tokens: 4096`，`stream: false`
 - 用 `tools` 和 `tool_choice` 强制调用 `submit_grading_report`，schema 在 `lib/core/prompts/grading_tool.dart`
 - 默认超时 120 秒；超时、401、429、400、503 都映射成中文错误
-- 工具参数校验失败重试一次；第二次仍失败就抛错，并保留原始响应
+- 工具参数校验失败或缺少工具调用时重试一次；第二次仍失败就抛错，并保留原始响应
+- 维度分按比率折算：`_normalizeScores` 把每个维度的 0–1 比率乘以该维度满分得到分数，总分由各维度相加；模型如果仍按原始分作答（如满分 20 给 18），会先除以维度满分归一化
 - `flutter_deepseek 0.1.1` 的非流式响应会丢掉 `tool_calls`，所以批改自己用 `http` 发请求；只有连接测试和出题还用这个包
 
 出题在 `lib/services/prompt_generation_service.dart`：
@@ -116,25 +117,26 @@ Key 写入 `flutter_secure_storage`，Android storage namespace 是 `essay_train
 
 评分规则：
 
-- 语文 50 分：立意与内容 20、结构与层次 15、语言与表达 10、书写与规范 5。Prompt 写死这四个名称和满分（见 `lib/core/prompts/grading_prompts.dart` 的 `chineseGradingPrompt`）；客户端校验字段和总分上限，不校验四个维度之和。
-- 英语 25 分：Content、Language、Structure 三维。Prompt 要求维度分之和等于总分，但不给每维固定满分；各维 `maxScore` 由模型返回，客户端同样只做结构校验。
+- 语文 50 分：立意与内容 20、结构与层次 15、语言与表达 10、书写与规范 5。Prompt 写死这四个名称和满分，并给出各档位对应的比率区间（见 `lib/core/prompts/grading_prompts.dart` 的 `chineseGradingPrompt`）；客户端校验比率在 0–1 之间，不校验四个维度之和。
+- 英语 25 分：Content、Language、Structure 三维。Prompt 同样要求按比率作答；各维 `maxScore` 由模型返回，客户端按比率乘以维度满分折算。
+- 总分由应用对折算后的维度分求和得到，`overallScore` 只是模型占位字段；模型做算术的余地被收走后，总分与维度分不一致的问题不会出现。
 
 ## 目录
 
 ```text
 lib/
   core/
-    database/      建表；drafts / reports / presets / settings 仓库
+    database/      建表与迁移（v1→v2→v3）；drafts / reports / presets / settings 仓库
     prompts/       中英文批改 prompt、submit_grading_report schema、出题 prompt、PromptBuilder
     theme/         Material You、语义色、主题控制器
-    utils/         字数、ID、日期、报告摘要、文本相似度
+    utils/         字数、ID、日期、报告摘要、文本相似度、分数格式化
   features/        home / editor / prompt_generation / presets / grading / report / history / settings / shell
   models/          EssayDraft、GradingReport、GeneratedPrompt、PromptPreset 等
   services/        DeepSeek 连接测试、批改 HTTP、出题、SecureStorage、系统分享
   main.dart        启动、数据库和控制器初始化
   router.dart      go_router 路由
 tool/              live_grading_check / live_prompt_check / live_chinese_grading_check
-test/              60 项测试
+test/              25 个测试文件，109 项测试
 docs/              阶段报告与截图
 ```
 
@@ -158,7 +160,9 @@ flutter analyze --no-pub
 flutter test --no-pub
 ```
 
-本地结果：`flutter test --no-pub` 60 项通过；`flutter analyze --no-pub` 无问题。测试覆盖 SQLite v1→v2 迁移、批改和出题的 JSON 校验与重试、401 映射、报告页、分享通道、历史页滑动删除、主题和设置页。
+本地结果：`flutter test --no-pub` 109 项通过；`flutter analyze --no-pub` 无问题。测试覆盖 SQLite v1→v2→v3 迁移（含 v1 库补建 `reports` 表）、批改和出题的 JSON 校验与重试、比率分折算、401 映射、报告页、分享通道、历史页滑动删除、主题和设置页。
+
+数据库 schema 现为 v3。从 v1 升级时会补建 `reports` 表和索引；已批改草稿的重新保存走就地 `UPDATE`，不再级联删除其历史报告；历史列表批量取草稿，避免逐条查询。读取损坏的主题/写作默认值会回退内置默认值，损坏的反馈 JSON 列按空处理，不再让启动或历史页崩溃。
 
 Linux 上 `sqflite_common_ffi` 使用宿主 SQLite。如果只有 `libsqlite3.so.0` 而没有 `libsqlite3.so`：
 
@@ -203,11 +207,13 @@ CI 已经在 GitHub 托管 runner 上跑过（`quality` 和 `android-debug` 都�
 - 批改依赖 DeepSeek。断网、401、429 或其他 HTTP 错误都会失败，应用只负责映射成中文提示。
 - 批改请求会带上标题、正文、题目快照、语言/体裁和满分；没有本地模型或离线批改。
 - 等待页是四个阶段文字、已等待时间和不定进度条，不是 token 流。批改请求固定 `stream: false`。
-- 客户端只校验返回结构，不判断评分是否合理。语文四维之和、英语各维满分都没有被强制；通过校验后模型给什么就显示什么，只保证总分不超过满分、字段非空且类型正确。
-- 英语各维 `maxScore` 由模型决定，不同报告之间可能不一致。
+- 客户端校验比率在 0–1 之间并把维度分折算到钉死的满分上，不判断评分是否合理；通过校验后模型给什么比率就按什么比率算分。
+- 英语各维 `maxScore` 由模型决定，不同报告之间可能不一致；比率折算保证总分恒等于维度分之和，但分值含义仍取决于模型。
 - 包名是 `uk.cloudw233.essay_trainer`；用旧包名 `com.example.essay_trainer` 安装的包会被 Android 视为另一个应用，不能覆盖升级。
 - 应用内真实 Key 的完整点击链路没在稳定设备上复验：模拟器没有 `/dev/kvm`，软件模拟下 `system_server` 持续 ANR。服务层 live check 已通过；系统分享 chooser 也缺现场截图。
 - 报告只能复制或分享文本摘要，不能导出 PDF、DOCX 或其他格式。
+
+0.4.2 集中在健壮性：数据库 v3 与 v1→v3 迁移修复、评分比率制契约、prompt 围栏注入转义、并发点按去重、N+1 查询清理等，详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## License
 

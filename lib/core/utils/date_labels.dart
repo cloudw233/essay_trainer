@@ -7,7 +7,9 @@ String formatUpdatedAt(DateTime value) {
   final time = '${_two(local.hour)}:${_two(local.minute)}';
 
   if (day == today) return '今天 $time';
-  if (day == today.subtract(const Duration(days: 1))) return '昨天 $time';
+  if (day == DateTime(today.year, today.month, today.day - 1)) {
+    return '昨天 $time';
+  }
 
   if (local.year == now.year) {
     return '${local.month}月${local.day}日 $time';

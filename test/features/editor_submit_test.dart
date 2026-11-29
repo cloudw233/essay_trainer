@@ -90,6 +90,68 @@ void main() {
     expect(drafts.saved.single.requiredWords, 800);
     expect(find.text('先配置 DeepSeek API Key'), findsOneWidget);
   });
+
+  testWidgets('back with unsaved writing saves before leaving', (tester) async {
+    final keys = ApiKeyController(_KeyStore());
+    await keys.load();
+    final drafts = _DraftRepo();
+    final harness = _BackTestHarness(drafts, keys);
+    await _pumpEditorBehindBase(tester, harness);
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'A Turning Point');
+    await tester.enterText(fields.at(1), 'Some body text.');
+    await tester.pump();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(drafts.saved, hasLength(1));
+    expect(drafts.saved.single.title, 'A Turning Point');
+    expect(drafts.saved.single.content, 'Some body text.');
+    expect(find.text('home-base'), findsOneWidget);
+  });
+
+  testWidgets('back with no changes leaves without writing', (tester) async {
+    final keys = ApiKeyController(_KeyStore());
+    await keys.load();
+    final drafts = _DraftRepo();
+    final harness = _BackTestHarness(drafts, keys);
+    await _pumpEditorBehindBase(tester, harness);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(drafts.saved, isEmpty);
+    expect(find.text('home-base'), findsOneWidget);
+  });
+
+  testWidgets('an unchanged existing draft is not re-saved on back', (
+    tester,
+  ) async {
+    final keys = ApiKeyController(_KeyStore());
+    await keys.load();
+    final drafts = _DraftRepo(
+      seed: EssayDraft(
+        id: 'draft-1',
+        title: 'Old Title',
+        language: EssayLanguage.english,
+        genre: EssayGenre.narrative,
+        content: 'Old body.',
+        wordCount: 2,
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    final harness = _BackTestHarness(drafts, keys);
+    await _pumpEditorBehindBase(tester, harness, draftId: 'draft-1');
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(drafts.saved, isEmpty);
+    expect(find.text('home-base'), findsOneWidget);
+  });
 }
 
 class _KeyStore implements SecureKeyStore {
@@ -124,4 +186,41 @@ class _DraftRepo implements DraftRepository {
 
   @override
   Future<void> delete(String id) async {}
+}
+
+class _BackTestHarness {
+  _BackTestHarness(this.drafts, this.keys);
+
+  final _DraftRepo drafts;
+  final ApiKeyController keys;
+  final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+}
+
+Future<void> _pumpEditorBehindBase(
+  WidgetTester tester,
+  _BackTestHarness harness, {
+  String? draftId,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(420, 1000));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: AppTheme.themeFor(AppTheme.fallbackScheme(Brightness.light)),
+      navigatorKey: harness.navigatorKey,
+      home: const Scaffold(body: Center(child: Text('home-base'))),
+    ),
+  );
+  harness.navigatorKey.currentState!.push(
+    MaterialPageRoute<void>(
+      builder: (_) => EditorPage(
+        drafts: harness.drafts,
+        apiKeys: harness.keys,
+        draftId: draftId,
+        initialLanguage: EssayLanguage.english,
+        initialGenre: EssayGenre.narrative,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }

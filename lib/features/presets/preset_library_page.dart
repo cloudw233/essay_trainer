@@ -21,6 +21,7 @@ class PresetLibraryPage extends StatefulWidget {
 class _PresetLibraryPageState extends State<PresetLibraryPage> {
   List<PromptPreset> _items = const [];
   bool _loading = true;
+  bool _creating = false;
   Object? _error;
 
   @override
@@ -50,7 +51,9 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
     }
   }
 
-  Future<bool> _confirmDelete(PromptPreset preset) async {
+  /// Confirms and performs the delete before the row leaves the list, so a
+  /// failed write cancels the swipe instead of resurrecting the row later.
+  Future<bool> _confirmAndDelete(PromptPreset preset) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -68,34 +71,27 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
         ],
       ),
     );
-    return confirmed == true && mounted;
+    if (confirmed != true || !mounted) return false;
+    try {
+      await widget.presets.delete(preset.id);
+      return true;
+    } catch (_) {
+      if (mounted) _showMessage('删除失败，请稍后重试。');
+      return false;
+    }
   }
 
   void _removePresetFromList(PromptPreset preset) {
+    if (!mounted) return;
     setState(
       () => _items = _items.where((item) => item.id != preset.id).toList(),
     );
   }
 
-  Future<void> _deleteFromStorage(PromptPreset preset) async {
-    try {
-      await widget.presets.delete(preset.id);
-      if (mounted) _showMessage('已删除预设。');
-    } catch (_) {
-      if (!mounted) return;
-      _showMessage('删除失败，请稍后重试。');
-      await _load();
-    }
-  }
-
-  Future<void> _deleteConfirmed(PromptPreset preset) async {
-    _removePresetFromList(preset);
-    await _deleteFromStorage(preset);
-  }
-
   Future<void> _delete(PromptPreset preset) async {
-    if (!await _confirmDelete(preset) || !mounted) return;
-    await _deleteConfirmed(preset);
+    if (!await _confirmAndDelete(preset)) return;
+    _removePresetFromList(preset);
+    _showMessage('已删除预设。');
   }
 
   void _showMessage(String message) {
@@ -106,15 +102,17 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
   }
 
   Future<void> _createManual() async {
-    final preset = await showModalBottomSheet<PromptPreset>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => const _ManualPresetSheet(),
-    );
-    if (preset == null || !mounted) return;
+    if (_creating) return;
+    _creating = true;
     try {
+      final preset = await showModalBottomSheet<PromptPreset>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (_) => const _ManualPresetSheet(),
+      );
+      if (preset == null || !mounted) return;
       await widget.presets.save(preset);
       if (!mounted) return;
       setState(() {
@@ -124,6 +122,8 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
     } catch (_) {
       if (!mounted) return;
       _showMessage('保存预设失败，请稍后重试。');
+    } finally {
+      _creating = false;
     }
   }
 
@@ -228,10 +228,10 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
               Dismissible(
                 key: ValueKey('preset-${preset.id}'),
                 direction: DismissDirection.endToStart,
-                confirmDismiss: (_) => _confirmDelete(preset),
+                confirmDismiss: (_) => _confirmAndDelete(preset),
                 onDismissed: (_) {
                   _removePresetFromList(preset);
-                  _deleteFromStorage(preset);
+                  _showMessage('已删除预设。');
                 },
                 background: Container(
                   alignment: Alignment.centerRight,
@@ -308,7 +308,7 @@ class _PresetCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    preset.name.isEmpty ? '未命名预设' : preset.name,
+                    preset.name.trim().isEmpty ? '未命名预设' : preset.name,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium,

@@ -134,8 +134,33 @@ class AppDatabase {
   /// Adds the prompt binding and AI prompt metadata while keeping existing
   /// drafts/presets usable. Existing rows become manual presets, and old drafts
   /// get an empty prompt snapshot.
+  ///
+  /// A v1 database predates the `reports` table and every index, so they are
+  /// created here when missing; the v1→v3 upgrade would otherwise leave a
+  /// database where saving or listing reports throws "no such table".
   static Future<void> _migrateToVersion2(Database db) async {
     final batch = db.batch();
+    batch.execute('''
+      CREATE TABLE IF NOT EXISTS reports (
+        id TEXT PRIMARY KEY,
+        draft_id TEXT NOT NULL,
+        overall_score REAL NOT NULL,
+        max_score REAL NOT NULL,
+        dimension_scores TEXT NOT NULL,
+        sentence_feedback TEXT NOT NULL,
+        paragraph_feedback TEXT NOT NULL,
+        revised_essay TEXT NOT NULL,
+        raw_ai_response TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (draft_id) REFERENCES drafts(id) ON DELETE CASCADE
+      )
+    ''');
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_reports_created_at ON reports(created_at DESC)',
+    );
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS idx_drafts_updated_at ON drafts(updated_at DESC)',
+    );
     batch.execute(
       "ALTER TABLE drafts ADD COLUMN prompt_text TEXT NOT NULL DEFAULT ''",
     );

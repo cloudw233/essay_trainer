@@ -21,16 +21,20 @@ class ThemeController extends ChangeNotifier {
   ThemeMode get mode => _mode;
 
   Future<void> load() async {
-    final stored = await _settings.get(storageKey);
-    if (stored == null) return;
+    try {
+      final stored = await _settings.get(storageKey);
+      if (stored == null) return;
 
-    final loaded = ThemeMode.values.firstWhere(
-      (mode) => mode.name == stored,
-      orElse: () => ThemeMode.system,
-    );
-    if (loaded == _mode) return;
-    _mode = loaded;
-    notifyListeners();
+      final loaded = ThemeMode.values.firstWhere(
+        (mode) => mode.name == stored,
+        orElse: () => ThemeMode.system,
+      );
+      if (loaded == _mode) return;
+      _mode = loaded;
+      notifyListeners();
+    } catch (_) {
+      // A broken preference must not block startup: keep ThemeMode.system.
+    }
   }
 
   Future<void> setMode(ThemeMode mode) async {
@@ -43,8 +47,12 @@ class ThemeController extends ChangeNotifier {
     try {
       await _settings.set(storageKey, mode.name);
     } catch (_) {
-      _mode = previous;
-      notifyListeners();
+      // Only roll back if this is still the newest selection; an older failing
+      // write must not hide a newer successful one.
+      if (_mode == mode) {
+        _mode = previous;
+        notifyListeners();
+      }
       rethrow;
     }
   }

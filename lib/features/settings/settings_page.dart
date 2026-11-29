@@ -57,6 +57,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _onKeyChanged() {
     if (!mounted) return;
+    // Typing only needs a rebuild when a previous test result has to be
+    // cleared; otherwise this would rebuild the whole page per keystroke.
+    if (_testReply == null && _testError == null && _latency == null) return;
     setState(() {
       _testReply = null;
       _testError = null;
@@ -568,7 +571,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: 24),
                 Center(
                   child: Text(
-                    '文衡 0.4.0 · 中文评分与分享',
+                    '文衡 0.4.1 · 中文评分与分享',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
